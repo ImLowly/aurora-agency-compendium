@@ -12,14 +12,23 @@
   const hash = /^#q(\d+)$/.exec(location.hash);
   if (hash && questions[hash[1] - 1]) q = hash[1] - 1;
 
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  // The question arrives a word at a time.
+  function say1by1(el, text) {
+    el.replaceChildren(...text.split(' ').flatMap((word, i) => {
+      const w = document.createElement('span');
+      w.className = 'w'; w.textContent = word; w.style.setProperty('--i', i);
+      return i ? [' ', w] : [w];
+    }));
+  }
   function paint() {
-    qEl.textContent = questions[q];
+    say1by1(qEl, questions[q]);
     ask.style.setProperty('--h', (q * 47) % 360 + 'deg');
   }
   function show(n) {
     q = n;
     ask.classList.add('turning');
-    setTimeout(() => { paint(); ask.classList.remove('turning'); }, 220);
+    setTimeout(() => { paint(); ask.classList.remove('turning'); }, calm ? 0 : 180);
   }
   paint();
   if (hash) addEventListener('load', () => ask.scrollIntoView({ behavior: 'instant' }));
@@ -37,6 +46,12 @@
     ask.scrollIntoView();
     qEl.focus({ preventScroll: true });
   });
+
+  // People and lines settle in as they are scrolled to.
+  if (!calm && window.IntersectionObserver) {
+    const seen = new IntersectionObserver(all => all.forEach(x => { if (x.isIntersecting) { x.target.classList.add('in'); seen.unobserve(x.target); } }), { threshold: .18, rootMargin: '0px 0px -6% 0px' });
+    document.querySelectorAll('.person, .promise, .pass').forEach(x => { x.classList.add('wait'); seen.observe(x); });
+  }
 
   const toastEl = document.querySelector('.toast');
   let toastTimer;
@@ -74,15 +89,15 @@
   function dropTake() {
     for (const p of [$('playVideo'), $('playAudio')]) { p.pause(); p.removeAttribute('src'); p.load(); }
     if (take) {
-      URL.revokeObjectURL(take.url);
-      // A send that never finished should leave nothing behind.
-      if (take.id && !take.sent) forget(take.id);
+      URL.revokeObjectURL(take.url); // a recording still being sent has its own hold on the data
     }
     take = null; saved = true;
   }
 
   async function open(kind) {
     const mine = ++session;
+    clearTimeout(leaving); stage.classList.remove('out');
+    stage.append(tray);
     stage.dataset.k = kind;
     stage.style.setProperty('--p', 0);
     $('stageQ').textContent = questions[q];
@@ -166,6 +181,7 @@
   $('stop').onclick = stop;
 
   function review() {
+    showMini(false);
     stage.dataset.k = take.kind;
     const player = $(take.kind === 'video' ? 'playVideo' : 'playAudio');
     if (player.src !== take.url) player.src = take.url;
@@ -173,114 +189,180 @@
     $('send').focus();
   }
 
-  /* ---------- sending: small pieces, so a weak signal only repeats the last one ---------- */
-  const api = '/api/stories', PIECE = 1048576;
-  let sending = null;
-  async function call(path, options, job) {
-    for (let tries = 0; ; tries++) {
-      const cut = new AbortController(), timer = setTimeout(() => cut.abort(), 90000);
-      if (job) job.cut = cut;
+  /* ---------- sending: in the background, several pieces at once, and it keeps going until it is done ---------- */
+  const api = '/api/stories', UNIT = 524288, LANES = 6;
+  const tray = $('tray'), T = words.tray, jobs = [];
+  let line = Promise.resolve(), trayTimer, awake;
+
+  // Wait a moment, or less if the signal comes back or they return to the page.
+  const nap = ms => new Promise(ok => {
+    const go = () => { clearTimeout(t); removeEventListener('online', go); document.removeEventListener('visibilitychange', go); ok(); };
+    const t = setTimeout(go, ms);
+    addEventListener('online', go); document.addEventListener('visibilitychange', go);
+  });
+  function post(job, method, path, data, type, moved) {
+    return new Promise((ok, no) => {
+      const x = new XMLHttpRequest(), end = f => v => { job.open.delete(x); f(v); };
+      x.open(method, api + path); x.timeout = 90000;
+      if (type) x.setRequestHeader('Content-Type', type);
+      if (moved) x.upload.onprogress = e => moved(e.loaded);
+      x.onload = end(() => ok({ status: x.status, ok: x.status < 300, json: () => JSON.parse(x.responseText) }));
+      x.onerror = x.ontimeout = x.onabort = end(() => no(new Error('no answer')));
+      job.open.add(x); x.send(data);
+    });
+  }
+  async function keepTrying(job, ...what) {
+    for (let n = 0; ; n++) {
+      if (job.stopped) throw new Error('stopped');
       try {
-        const r = await fetch(api + path, { ...options, signal: cut.signal });
-        if (r.status < 500 || r.status === 507) return r;
-        throw new Error(r.status);
-      } catch (e) {
-        if (job?.stopped || tries >= 4) throw e;
-        await new Promise(ok => setTimeout(ok, 700 * 2 ** tries));
-        if (job?.stopped) throw e;
-      } finally { clearTimeout(timer); }
+        const got = await post(job, ...what);
+        if (got.status < 500 || got.status === 507) { if (job.waiting) { job.waiting = false; draw(); } return got; }
+      } catch { /* same as a bad answer: try again */ }
+      if (job.stopped || n > 60) throw new Error('gave up');
+      if (n > 1 && !job.waiting) { job.waiting = true; draw(); }
+      await nap(Math.min(8000, 500 * 2 ** n));
     }
   }
-  // The server may still be writing the last piece, so ask again if it is.
-  async function forget(id) {
-    for (let i = 0; i < 5; i++) {
-      try { if ((await fetch(api + '/' + id, { method: 'DELETE', keepalive: true })).status !== 409) return; } catch { /* unfinished pieces are cleared within a day */ }
-      await new Promise(ok => setTimeout(ok, 800));
-    }
-  }
-  $('send').onclick = async () => {
-    const t = take, job = sending = { stopped: false };
-    $('playVideo').pause(); $('playAudio').pause();
-    const progress = n => say.textContent = W.sending + ' ' + Math.floor(n / t.blob.size * 100) + '%';
-    state('sending'); progress(t.at || 0);
-    let full = false;
+  const pieces = job => Math.ceil(job.blob.size / UNIT);
+  async function run(job) {
+    if (job.stopped) return;
+    job.failed = ''; draw();
+    navigator.wakeLock?.request('screen').then(l => { awake?.release(); awake = l; }, () => {});
     try {
-      if (!t.id) {
-        const r = await call('', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question: t.question, type: t.type, size: t.blob.size }) }, job);
-        full = r.status === 507 || r.status === 429;
-        if (!r.ok) throw new Error(r.status);
-        t.id = (await r.json()).id; t.at = 0;
+      if (!job.id) {
+        const got = await keepTrying(job, 'POST', '', JSON.stringify({ question: job.question, type: job.type, size: job.blob.size }), 'application/json');
+        if (!got.ok) throw new Error(got.status === 507 || got.status === 429 ? 'full' : got.status);
+        job.id = got.json().id; job.got = new Set(); back.hidden = false;
+        saveYes(job);
       }
-      while (!t.sent) {
-        if (job.stopped) throw new Error('stopped');
-        const r = await call('/' + t.id + '?at=' + t.at, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: t.blob.slice(t.at, t.at + PIECE) }, job);
-        if (r.status === 404) t.id = null;
-        if (!r.ok && r.status !== 409) throw new Error(r.status);
-        const got = await r.json();
-        if (r.status === 409 && got.received === t.at) await new Promise(ok => setTimeout(ok, 700));
-        t.at = got.received; t.sent = !!got.done;
-        progress(t.at);
+      while (!job.sent) {
+        const todo = Array.from({ length: pieces(job) }, (_, i) => i).filter(i => !job.got.has(i));
+        const lane = async () => {
+          for (let i; (i = todo.shift()) !== undefined;) {
+            const got = await keepTrying(job, 'POST', `/${job.id}?at=${i * UNIT}`, job.blob.slice(i * UNIT, (i + 1) * UNIT), 'application/octet-stream', n => { job.part.set(i, n); draw(); });
+            if (!got.ok) { if (got.status === 404) job.id = null; throw new Error(got.status); }
+            job.got.add(i); job.part.delete(i);
+            if (got.json().done) job.sent = true;
+            draw();
+          }
+        };
+        await Promise.all(Array.from({ length: LANES }, lane));
+        if (job.sent) break;
+        const got = await keepTrying(job, 'GET', '/' + job.id);
+        if (!got.ok) { job.id = null; throw new Error(got.status); }
+        const { done, missing } = got.json();
+        job.sent = done; job.got = new Set([...job.got].filter(i => !missing.includes(i)));
       }
-    } catch {
-      sending = null;
-      if (job.stopped && t.id) { forget(t.id); t.id = null; }
-      review();
-      if (!job.stopped) say.textContent = full ? W.send_full : W.send_failed;
+      await saveYes(job);
+    } catch (e) {
+      job.open.forEach(x => x.abort()); job.part.clear();
+      if (!job.stopped) job.failed = e.message === 'full' ? W.send_full : T.failed;
+    }
+    job.waiting = false;
+    if (!jobs.some(unfinished)) { awake?.release(); awake = null; }
+    draw();
+  }
+  // The yes can be given before, during or after the sending.
+  async function saveYes(job) {
+    if (!job.yes || job.yes.saved || !job.id) return;
+    if (job.yes.saving) return job.yes.saving;
+    const yes = job.yes;
+    return yes.saving = (async () => {
+      let ok = false;
+      try { ok = (await keepTrying(job, 'POST', `/${job.id}/permission`, JSON.stringify({ name: yes.name, contact: yes.contact, version: S.version }), 'application/json')).ok; } catch { /* below */ }
+      yes.saving = null; yes.saved = ok;
+      if (!ok && !job.stopped) { job.failed = S.failed; draw(); }
+    })();
+  }
+  const unfinished = job => !job.stopped && (!job.sent || (job.yes && !job.yes.saved));
+  function draw() {
+    const going = jobs.filter(unfinished), bad = going.find(j => j.failed);
+    clearTimeout(trayTimer);
+    if (!going.length) {
+      if (tray.hidden || tray.dataset.s === 'sent') return;
+      if (!jobs.some(j => j.sent && !j.stopped)) return void (tray.hidden = true);
+      tray.dataset.s = 'sent'; $('trayText').textContent = T.sent;
+      trayTimer = setTimeout(() => { tray.dataset.s = ''; tray.hidden = true; }, 3200);
       return;
     }
-    sending = null; saved = true;
-    $('takeBack').hidden = false;
-    state('permission');
-    $('pSay').textContent = '';
-    $('permission').reset(); // the phone may have been handed to someone else
-    asked = false;
-    stage.scrollTop = 0;
-    $('permission').querySelector('h3').focus();
-  };
-
-  /* ---------- permission to post: optional, one recording at a time ---------- */
-  const P = words.permission;
-  let asked = false;
-  function finish(text) { $('permission').reset(); state('sent', text); stage.scrollTop = 0; $('done').focus(); }
-  async function keepPrivate() {
-    // An earlier yes may have been saved even though its answer never came back. Make sure it is not.
-    if (asked) {
-      $('pYes').disabled = $('pNo').disabled = true;
-      let ok = false;
-      try { ok = (await call('/' + take.id + '/permission', { method: 'DELETE' })).ok; } catch { /* said below */ }
-      $('pYes').disabled = $('pNo').disabled = false;
-      if (!ok) return $('pSay').textContent = words.back.take_back_failed;
-    }
-    finish(P.kept);
+    const all = going.reduce((n, j) => n + j.blob.size, 0);
+    const here = going.reduce((n, j) => n + (j.sent ? j.blob.size : Math.min(j.blob.size, [...j.got].reduce((m, i) => m + Math.min(UNIT, j.blob.size - i * UNIT), 0) + [...j.part.values()].reduce((a, b) => a + b, 0))), 0);
+    const n = Math.min(99, Math.floor(here / all * 100)), busy = !bad && !going.some(j => j.waiting);
+    tray.hidden = false;
+    tray.dataset.s = bad ? 'failed' : busy ? 'sending' : 'waiting';
+    tray.style.setProperty('--n', n);
+    $('trayText').setAttribute('aria-live', busy ? 'off' : 'polite');
+    tray.querySelector('svg').setAttribute('aria-valuenow', n);
+    const text = bad ? bad.failed : busy ? T.sending.replace('{n}', n) : T.waiting;
+    if ($('trayText').textContent !== text) $('trayText').textContent = text;
   }
-  $('pNo').onclick = keepPrivate;
-  $('permission').onsubmit = async e => {
+  $('trayRetry').onclick = () => jobs.filter(j => unfinished(j) && j.failed).forEach(j => { j.failed = ''; line = line.then(() => run(j)); });
+  $('traySave').onclick = () => { const j = jobs.find(j => unfinished(j) && j.failed); if (j) keepFile(j); };
+
+  // Take it back from Aurora, finished or not. The server may still be writing a piece, so ask again if it is.
+  async function forget(job) {
+    job.stopped = true; job.open.forEach(x => x.abort()); draw();
+    for (let i = 0; job.id && i < 6; i++) {
+      try { const got = await fetch(api + '/' + job.id, { method: 'DELETE', keepalive: true }); if (got.ok || got.status === 404) return true; } catch { /* again */ }
+      await nap(700);
+    }
+    return !job.id;
+  }
+
+  /* ---------- sharing: a small question, asked while the recording is on its way ---------- */
+  const S = words.share, mini = $('mini'), miniVideo = $('miniVideo');
+  function showMini(on) {
+    if (!on) { miniVideo.pause(); miniVideo.removeAttribute('src'); miniVideo.load(); return; }
+    if (take.kind === 'video') { miniVideo.src = take.url; miniVideo.play().catch(() => {}); }
+  }
+  function card(name) {
+    state(name);
+    stage.scrollTop = 0;
+    document.querySelector(`[data-card=${name}] h3`).focus({ preventScroll: true });
+  }
+  $('send').onclick = () => {
+    const from = (take.kind === 'video' ? $('playVideo') : $('playAudio')).getBoundingClientRect();
+    $('playVideo').pause(); $('playAudio').pause();
+    const job = take.job = { ...take, url: null, id: null, got: new Set(), part: new Map(), open: new Set(), sent: false, stopped: false, failed: '', yes: null };
+    jobs.push(job); line = line.then(() => run(job));
+    saved = true;
+    $('nameForm').reset(); $('pSay').textContent = ''; // the phone may have been handed to someone else
+    $('keepCopy').textContent = W.save;
+    showMini(true); card('ask');
+    // The recording they just watched becomes the small one.
+    const to = mini.getBoundingClientRect();
+    if (!calm && to.width) mini.animate([
+      { transform: `translate(${from.x + from.width / 2 - to.x - to.width / 2}px,${from.y + from.height / 2 - to.y - to.height / 2}px) scale(${from.width / to.width})`, borderRadius: '10px' },
+      { transform: 'none' }], { duration: 720, easing: 'cubic-bezier(.3,1.25,.4,1)' });
+  };
+  function thanks(head, text) { $('thanksHead').textContent = head; $('thanksLine').textContent = text; card('thanks'); }
+  $('yes').onclick = () => card('name');
+  $('backToAsk').onclick = () => card('ask');
+  $('no').onclick = () => thanks(S.kept_heading, S.kept_line);
+  $('nameForm').onsubmit = e => {
     e.preventDefault();
-    const t = take, name = $('pName'), contact = $('pContact'), tick = $('pConfirm'), v = contact.value.trim();
+    const name = $('pName'), contact = $('pContact'), v = contact.value.trim();
     const wrong = (field, text) => { $('pSay').textContent = text; field.focus(); };
     $('pSay').textContent = '';
-    if (!name.value.trim()) return wrong(name, P.missing_name);
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v) && !(/^[+(\d][\d\s().-]+$/.test(v) && /^\d{10,15}$/.test(v.replace(/\D/g, '')))) return wrong(contact, P.missing_contact);
-    if (!tick.checked) return wrong(tick, P.missing_confirm);
-    $('pYes').disabled = $('pNo').disabled = true;
-    asked = true;
-    let ok = false;
-    try { ok = (await call('/' + t.id + '/permission', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: name.value, contact: v, confirm: true, version: P.version }) })).ok; } catch { /* said below */ }
-    $('pYes').disabled = $('pNo').disabled = false;
-    if (take !== t) return;
-    if (!ok) return $('pSay').textContent = P.failed;
-    finish(P.saved);
+    if (!name.value.trim()) return wrong(name, S.missing_name);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v) && !(/^[+(\d][\d\s().-]+$/.test(v) && /^\d{10,15}$/.test(v.replace(/\D/g, '')))) return wrong(contact, S.missing_contact);
+    document.activeElement.blur(); // puts the phone's keyboard away
+    take.job.yes = { name: name.value.trim(), contact: v };
+    if (take.job.id) saveYes(take.job).then(draw);
+    draw();
+    thanks(S.thanks_heading.replace('{name}', name.value.trim().split(/\s+/)[0]), S.thanks_line);
+    $('nameForm').reset();
   };
-  $('done').onclick = () => { dropTake(); leave(); };
+  $('done').onclick = () => leave();
+  $('next').onclick = () => { leave(); $('another').click(); ask.scrollIntoView(); };
   $('unsend').onclick = async () => {
-    const t = take;
-    $('unsend').disabled = true;
-    let gone = false;
-    try { const r = await call('/' + t.id, { method: 'DELETE' }); gone = r.ok || r.status === 404; } catch { /* said below */ }
-    $('unsend').disabled = false;
+    const t = take, b = $('unsend');
+    b.disabled = true;
+    const gone = await forget(t.job);
+    b.disabled = false;
     if (take !== t) return;
-    if (!gone) return say.textContent = words.back.take_back_failed;
-    t.id = null; t.sent = false; t.at = 0; saved = !!t.kept;
+    if (!gone) return $('thanksLine').textContent = words.back.take_back_failed;
+    t.job = null; saved = !!t.kept;
     review();
     say.textContent = W.sent_deleted;
     countSent();
@@ -302,45 +384,48 @@
     clearTimeout(backArmed); backArmed = 0;
     back.textContent = words.back.take_back;
     try {
-      const r = await call('', { method: 'DELETE' });
+      await Promise.all(jobs.filter(j => !j.sent).map(forget));
+      const r = await fetch(api, { method: 'DELETE' });
       if (!r.ok) throw new Error(r.status);
+      jobs.forEach(j => j.stopped = true); draw();
       back.hidden = true; toast(words.back.taken_back);
     } catch { toast(words.back.take_back_failed); }
   };
 
-  $('save').onclick = async () => {
-    const ext = take.type.includes('mp4') ? (take.kind === 'video' ? 'mp4' : 'm4a') : 'webm';
-    const file = new File([take.blob], 'my-story.' + ext, { type: take.type });
+  async function keepFile(t) {
+    const ext = t.type.includes('mp4') ? (t.kind === 'video' ? 'mp4' : 'm4a') : 'webm';
+    const file = new File([t.blob], 'my-story.' + ext, { type: t.type });
     if (touch && navigator.canShare?.({ files: [file] })) {
-      try { await navigator.share({ files: [file] }); }
-      catch (e) { if (e.name === 'AbortError') return; return download(file.name); }
-      return done();
+      try { await navigator.share({ files: [file] }); return true; }
+      catch (e) { if (e.name === 'AbortError') return false; }
     }
-    download(file.name);
-  };
-  function download(name) {
     const a = document.createElement('a');
-    a.href = take.url; a.download = name;
+    a.href = URL.createObjectURL(file); a.download = file.name;
     a.click();
-    done();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    return true;
   }
-  function done() { saved = take.kept = true; say.textContent = W.saved; armed = false; }
+  $('save').onclick = async () => { const t = take; if (await keepFile(t)) { t.kept = true; if (take === t) { saved = true; say.textContent = W.saved; armed = false; } } };
+  $('keepCopy').onclick = async () => { const t = take; if (await keepFile(t)) { t.kept = true; $('keepCopy').textContent = W.saved; } };
 
   // The old take is kept until a new one actually starts.
   $('again').onclick = () => { $('playVideo').pause(); $('playAudio').pause(); open(stage.dataset.k); };
   $('discard').onclick = () => {
     if (!saved && !armed) { armed = true; say.textContent = W.discard_confirm; return; }
-    dropTake(); leave();
+    leave();
   };
-  function leave() { session++; dropStream(); stage.close(); stage.dataset.s = ''; }
+  let leaving;
+  function leave() {
+    session++; dropStream(); dropTake();
+    stage.classList.add('out');
+    leaving = setTimeout(() => { showMini(false); stage.close(); stage.classList.remove('out'); stage.dataset.s = ''; document.body.append(tray); }, calm ? 0 : 260);
+  }
   function close() {
     const s = stage.dataset.s;
     if (s === 'recording') return stop();
-    if (s === 'sending') { sending.stopped = true; sending.cut?.abort(); return; }
-    if (s === 'permission') return $('pYes').disabled || keepPrivate();
-    if (s === 'sent') { dropTake(); return leave(); }
+    if (take?.job) return leave(); // sent already, and private unless they said yes
     if (s === 'review') {
-      if (saved) { dropTake(); return leave(); }
+      if (saved) return leave();
       $('discard').focus();
       say.textContent = W.unsaved; armed = true;
       return;
@@ -351,7 +436,7 @@
   $('close').onclick = close;
   stage.addEventListener('cancel', e => { e.preventDefault(); close(); });
   stage.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); close(); } });
-  addEventListener('beforeunload', e => { if (!saved || recorder?.state === 'recording') e.preventDefault(); });
+  addEventListener('beforeunload', e => { if (!saved || recorder?.state === 'recording' || jobs.some(unfinished)) e.preventDefault(); });
 
   $('record').onclick = () => open('video');
   $('voice').onclick = () => open('audio');

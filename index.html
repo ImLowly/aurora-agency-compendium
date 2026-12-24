@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<!-- connect-src 'none': this page is not able to send a recording anywhere. Keep it that way. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; media-src blob:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<!-- connect-src 'self': a recording can only go to Aurora itself, and only after the person presses Send. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; media-src blob:; connect-src 'self'; form-action 'none'; base-uri 'none'">
 <title>Aurora | Tell it the way you remember it</title>
 <meta name="description" content="Pick a question that brings back a memory. Record your answer in video or voice. You choose who gets to hear it.">
 <meta property="og:title" content="Tell it the way you remember it.">
@@ -17,7 +17,7 @@
 <link rel="canonical" href="https://aurora.us.com/">
 <link rel="icon" href="assets/logo.svg" type="image/svg+xml">
 <link rel="preload" href="assets/hedvig.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="assets/style.css?v=a1164759">
+<link rel="stylesheet" href="assets/style.css?v=65e2556d">
 </head>
 <body>
 <header class="top">
@@ -44,7 +44,8 @@
       <button class="quiet" id="voice" type="button">Record voice only</button>
       <button class="quiet send" type="button">Send this question</button>
     </div>
-    <p class="note">Your recording stays on this device unless you send it to someone.</p>
+    <p class="note">You can play it back before you decide whether to send it.</p>
+    <button class="quiet back" id="takeBack" type="button" hidden>Delete from Aurora</button>
   </section>
 
   <section class="people">
@@ -64,7 +65,7 @@
 
   <section class="promise">
     <h2>The recording is yours.</h2>
-    <p>Aurora never gets a copy. You can save it on your device and decide who, if anyone, gets to hear it.</p>
+    <p>Nothing goes to Aurora until you tap Send. Only the person who runs Aurora can watch or listen. You can delete Aurora’s copy anytime from this browser on this phone. You can save your own copy either way.</p>
   </section>
 
   <section class="pass">
@@ -93,13 +94,16 @@
   <div class="controls">
     <button class="btn rec" id="start" type="button"><i aria-hidden="true"></i>Start</button>
     <button class="btn rec on" id="stop" type="button"><i aria-hidden="true"></i>Stop recording <time id="clock">0:00</time></button>
-    <button class="btn" id="save" type="button">Save recording</button>
+    <button class="btn" id="send" type="button">Send</button>
+    <button class="btn" id="done" type="button">Done</button>
+    <button class="quiet" id="save" type="button">Save recording</button>
     <button class="quiet" id="again" type="button">Try again</button>
     <button class="quiet" id="discard" type="button">Discard</button>
+    <button class="quiet" id="unsend" type="button">Delete from Aurora</button>
   </div>
 </dialog>
 
-<script type="application/json" id="words">{"questions": ["What made you laugh when you were supposed to be quiet?", "What’s the first thing you bought with money you earned?", "What song takes you straight back to a particular car ride?", "When did someone save you a seat?", "What did you break that you actually managed to fix?", "What did you call something as a kid before you knew its name?", "When did you show up dressed for a completely different occasion?", "What do you still cook exactly the way someone showed you?", "What’s the last thing you made that you couldn’t wait to show someone?", "What’s the last thing you gladly got out of bed early for?", "When did you take a wrong turn and find somewhere you liked?", "Who taught you a game you still know how to play?", "When did somebody first trust you with the keys?", "What did you and an old friend get away with?", "Whose story do you love hearing even though you know the ending?"], "stage": {"ready": "Your camera is on. Recording starts when you press Start.", "ready_voice": "Only your microphone is on. Recording starts when you press Start.", "start": "Start", "stop": "Stop recording", "minute": "That’s a minute. You have another if you need it.", "review": "Your recording", "save": "Save recording", "again": "Try again", "discard": "Discard", "unsaved": "If you leave this page without saving, your recording is gone.", "discard_confirm": "Press Discard once more to delete this recording.", "blocked": "Your browser needs permission to record. Allow camera or microphone access in the site settings and try again, or tell someone nearby.", "unsupported": "This browser can’t record. You can use your phone’s camera to tell it instead.", "close": "Close", "saved": "Recording saved"}, "copied": "Question link copied", "send": "Send this question", "share_text": "I’d love to hear your answer to this."}</script>
-<script src="assets/app.js?v=a1164759"></script>
+<script type="application/json" id="words">{"questions": ["What made you laugh when you were supposed to be quiet?", "What’s the first thing you bought with money you earned?", "What song takes you straight back to a particular car ride?", "When did someone save you a seat?", "What did you break that you actually managed to fix?", "What did you call something as a kid before you knew its name?", "When did you show up dressed for a completely different occasion?", "What do you still cook exactly the way someone showed you?", "What’s the last thing you made that you couldn’t wait to show someone?", "What’s the last thing you gladly got out of bed early for?", "When did you take a wrong turn and find somewhere you liked?", "Who taught you a game you still know how to play?", "When did somebody first trust you with the keys?", "What did you and an old friend get away with?", "Whose story do you love hearing even though you know the ending?"], "stage": {"ready": "Your camera is on. Recording starts when you press Start.", "ready_voice": "Only your microphone is on. Recording starts when you press Start.", "start": "Start", "stop": "Stop recording", "minute": "That’s a minute. You have another if you need it.", "review": "Only the person who runs Aurora can play what you send. If you’re under 18, get a parent’s OK first.", "save": "Save recording", "again": "Try again", "discard": "Discard", "unsaved": "If you leave without sending or saving, you’ll lose this recording.", "discard_confirm": "Press Discard once more to delete this recording.", "blocked": "Your browser needs permission to record. Allow camera or microphone access in the site settings and try again, or tell someone nearby.", "unsupported": "This browser can’t record. You can use your phone’s camera to tell it instead.", "close": "Close", "saved": "Recording saved", "send": "Send", "sending": "Sending", "sent": "Sent privately to Aurora.", "send_failed": "Couldn’t send it. Your recording is still here to save or send again.", "send_full": "Aurora can’t take more recordings right now. Save a copy for yourself.", "delete_sent": "Delete from Aurora", "sent_deleted": "Aurora’s copy is gone.", "done": "Done"}, "copied": "Question link copied", "send": "Send this question", "share_text": "I’d love to hear your answer to this.", "back": {"take_back": "Delete from Aurora", "take_back_confirm": "Tap again to delete", "taken_back": "Aurora’s copy is gone.", "take_back_failed": "Couldn’t delete it just now. Try again."}}</script>
+<script src="assets/app.js?v=65e2556d"></script>
 </body>
 </html>

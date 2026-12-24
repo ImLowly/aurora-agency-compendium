@@ -1,4 +1,6 @@
 (() => {
+  // The copy on GitHub has no server behind it, so nothing could be sent from there.
+  if (location.hostname.endsWith('github.io')) return location.replace('https://aurora.us.com/' + location.hash);
   const $ = id => document.getElementById(id);
   const words = JSON.parse($('words').textContent);
   const questions = words.questions, W = words.stage;
@@ -56,7 +58,7 @@
     catch { prompt(words.send, url); }
   });
 
-  /* ---------- recording: everything below stays in this browser tab ---------- */
+  /* ---------- recording: stays in this browser tab until the person presses Send ---------- */
   const stage = $('stage'), live = $('live'), say = $('say'), orb = $('orb');
   let stream, recorder, take, began, tick, audioCtx, raf, session = 0, saved = true, armed = false;
 
@@ -71,7 +73,11 @@
   }
   function dropTake() {
     for (const p of [$('playVideo'), $('playAudio')]) { p.pause(); p.removeAttribute('src'); p.load(); }
-    if (take) URL.revokeObjectURL(take.url);
+    if (take) {
+      URL.revokeObjectURL(take.url);
+      // A send that never finished should leave nothing behind.
+      if (take.id && !take.sent) forget(take.id);
+    }
     take = null; saved = true;
   }
 
@@ -129,14 +135,14 @@
     const kind = stage.dataset.k, chunks = [];
     const mimeType = TYPES[kind].find(t => MediaRecorder.isTypeSupported(t));
     try {
-      recorder = new MediaRecorder(stream, mimeType ? { mimeType } : {});
+      recorder = new MediaRecorder(stream, { ...(mimeType && { mimeType }), ...(kind === 'video' && { videoBitsPerSecond: 2500000 }), audioBitsPerSecond: 128000 });
       recorder.ondataavailable = e => e.data.size && chunks.push(e.data);
       recorder.onstop = () => {
         clearInterval(tick);
         const type = (recorder.mimeType || mimeType || kind + '/mp4').split(';')[0];
         dropStream();
         const blob = new Blob(chunks, { type });
-        take = { kind, blob, type, url: URL.createObjectURL(blob) };
+        take = { kind, blob, type, url: URL.createObjectURL(blob), question: $('stageQ').textContent };
         saved = false;
         review();
       };
@@ -163,9 +169,106 @@
     stage.dataset.k = take.kind;
     const player = $(take.kind === 'video' ? 'playVideo' : 'playAudio');
     if (player.src !== take.url) player.src = take.url;
-    state('review', saved ? W.saved : W.unsaved);
-    $('save').focus();
+    state('review', W.review);
+    $('send').focus();
   }
+
+  /* ---------- sending: small pieces, so a weak signal only repeats the last one ---------- */
+  const api = '/api/stories', PIECE = 1048576;
+  let sending = null;
+  async function call(path, options, job) {
+    for (let tries = 0; ; tries++) {
+      const cut = new AbortController(), timer = setTimeout(() => cut.abort(), 90000);
+      if (job) job.cut = cut;
+      try {
+        const r = await fetch(api + path, { ...options, signal: cut.signal });
+        if (r.status < 500 || r.status === 507) return r;
+        throw new Error(r.status);
+      } catch (e) {
+        if (job?.stopped || tries >= 4) throw e;
+        await new Promise(ok => setTimeout(ok, 700 * 2 ** tries));
+        if (job?.stopped) throw e;
+      } finally { clearTimeout(timer); }
+    }
+  }
+  // The server may still be writing the last piece, so ask again if it is.
+  async function forget(id) {
+    for (let i = 0; i < 5; i++) {
+      try { if ((await fetch(api + '/' + id, { method: 'DELETE', keepalive: true })).status !== 409) return; } catch { /* unfinished pieces are cleared within a day */ }
+      await new Promise(ok => setTimeout(ok, 800));
+    }
+  }
+  $('send').onclick = async () => {
+    const t = take, job = sending = { stopped: false };
+    $('playVideo').pause(); $('playAudio').pause();
+    const progress = n => say.textContent = W.sending + ' ' + Math.floor(n / t.blob.size * 100) + '%';
+    state('sending'); progress(t.at || 0);
+    let full = false;
+    try {
+      if (!t.id) {
+        const r = await call('', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question: t.question, type: t.type, size: t.blob.size }) }, job);
+        full = r.status === 507 || r.status === 429;
+        if (!r.ok) throw new Error(r.status);
+        t.id = (await r.json()).id; t.at = 0;
+      }
+      while (!t.sent) {
+        if (job.stopped) throw new Error('stopped');
+        const r = await call('/' + t.id + '?at=' + t.at, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: t.blob.slice(t.at, t.at + PIECE) }, job);
+        if (r.status === 404) t.id = null;
+        if (!r.ok && r.status !== 409) throw new Error(r.status);
+        const got = await r.json();
+        if (r.status === 409 && got.received === t.at) await new Promise(ok => setTimeout(ok, 700));
+        t.at = got.received; t.sent = !!got.done;
+        progress(t.at);
+      }
+    } catch {
+      sending = null;
+      if (job.stopped && t.id) { forget(t.id); t.id = null; }
+      review();
+      if (!job.stopped) say.textContent = full ? W.send_full : W.send_failed;
+      return;
+    }
+    sending = null; saved = true;
+    $('takeBack').hidden = false;
+    state('sent', W.sent);
+    $('done').focus();
+  };
+  $('done').onclick = () => { dropTake(); leave(); };
+  $('unsend').onclick = async () => {
+    const t = take;
+    $('unsend').disabled = true;
+    let gone = false;
+    try { const r = await call('/' + t.id, { method: 'DELETE' }); gone = r.ok || r.status === 404; } catch { /* said below */ }
+    $('unsend').disabled = false;
+    if (take !== t) return;
+    if (!gone) return say.textContent = words.back.take_back_failed;
+    t.id = null; t.sent = false; t.at = 0; saved = !!t.kept;
+    review();
+    say.textContent = W.sent_deleted;
+    countSent();
+  };
+
+  /* ---------- deleting later, from the page ---------- */
+  const back = $('takeBack');
+  let backArmed;
+  async function countSent() {
+    try { const r = await fetch(api); if (r.ok) back.hidden = !(await r.json()).sent; } catch { /* stays as it is */ }
+  }
+  countSent();
+  back.onclick = async () => {
+    if (!backArmed) {
+      back.textContent = words.back.take_back_confirm;
+      backArmed = setTimeout(() => { backArmed = 0; back.textContent = words.back.take_back; }, 5000);
+      return;
+    }
+    clearTimeout(backArmed); backArmed = 0;
+    back.textContent = words.back.take_back;
+    try {
+      const r = await call('', { method: 'DELETE' });
+      if (!r.ok) throw new Error(r.status);
+      back.hidden = true; toast(words.back.taken_back);
+    } catch { toast(words.back.take_back_failed); }
+  };
 
   $('save').onclick = async () => {
     const ext = take.type.includes('mp4') ? (take.kind === 'video' ? 'mp4' : 'm4a') : 'webm';
@@ -183,7 +286,7 @@
     a.click();
     done();
   }
-  function done() { saved = true; say.textContent = W.saved; armed = false; }
+  function done() { saved = take.kept = true; say.textContent = W.saved; armed = false; }
 
   // The old take is kept until a new one actually starts.
   $('again').onclick = () => { $('playVideo').pause(); $('playAudio').pause(); open(stage.dataset.k); };
@@ -195,10 +298,12 @@
   function close() {
     const s = stage.dataset.s;
     if (s === 'recording') return stop();
+    if (s === 'sending') { sending.stopped = true; sending.cut?.abort(); return; }
+    if (s === 'sent') { dropTake(); return leave(); }
     if (s === 'review') {
       if (saved) { dropTake(); return leave(); }
       $('discard').focus();
-      say.textContent = W.discard_confirm; armed = true;
+      say.textContent = W.unsaved; armed = true;
       return;
     }
     if (take) { session++; dropStream(); return review(); }

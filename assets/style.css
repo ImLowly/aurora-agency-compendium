@@ -38,6 +38,8 @@ h2:focus{outline:none}
 .ask.turning h2{opacity:0}
 .actions{display:flex;flex-wrap:wrap;align-items:center;gap:12px 32px;margin-top:clamp(36px,6vh,64px)}
 .note{margin-top:24px;font-size:16px;color:var(--soft)}
+.back{align-self:flex-start;margin-top:4px;font-size:16px;color:var(--soft)}
+.back[hidden]{display:none}
 .glow{position:absolute;z-index:-1;inset:auto 0 0;height:58vh;opacity:.42;-webkit-mask:linear-gradient(transparent,#000 45%,transparent);mask:linear-gradient(transparent,#000 45%,transparent);filter:hue-rotate(var(--h));transition:filter 1.2s;
   background:radial-gradient(46% 70% at 8% 62%,#ffd3c4,#fff0),radial-gradient(44% 66% at 48% 70%,#d6eedf,#fff0),radial-gradient(48% 74% at 94% 56%,#dacdfc,#fff0)}
 
@@ -86,12 +88,13 @@ footer{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 40px;pa
 #stage :is(#live,#orb,#playVideo,#playAudio,.controls>*){display:none}
 #stage:is([data-s=ready],[data-s=recording],[data-s=asking])[data-k=video] #live{display:block}
 #stage:is([data-s=ready],[data-s=recording],[data-s=asking])[data-k=audio] #orb{display:block}
-#stage[data-s=review][data-k=video] #playVideo,#stage[data-s=review][data-k=audio] #playAudio{display:block}
-#stage:is([data-s=ready],[data-s=asking]) #start,#stage[data-s=recording] #stop,#stage[data-s=review] #save,#stage:is([data-s=review],[data-s=blocked]) #again,#stage[data-s=review] #discard{display:inline-flex}
+#stage:is([data-s=review],[data-s=sending],[data-s=sent])[data-k=video] #playVideo,#stage:is([data-s=review],[data-s=sending],[data-s=sent])[data-k=audio] #playAudio{display:block}
+#stage:is([data-s=ready],[data-s=asking]) #start,#stage[data-s=recording] #stop,#stage[data-s=review] #send,#stage[data-s=sent] #done,#stage[data-s=sent] #unsend,#stage:is([data-s=review],[data-s=sent]) #save,#stage:is([data-s=review],[data-s=blocked]) #again,#stage[data-s=review] #discard{display:inline-flex}
 
 @media (min-width:2100px){.together{max-width:2000px;-webkit-mask:linear-gradient(90deg,transparent,#000 4%,#000 96%,transparent);mask:linear-gradient(90deg,transparent,#000 4%,#000 96%,transparent)}}
 @media (max-width:760px){
-  .controls{gap:8px 20px}.controls .btn{padding-inline:24px}
+  .controls{gap:8px 26px}.controls .btn{padding-inline:24px}
+  #send,#done{flex:0 0 100%;justify-content:center}
   .top{padding-block:12px}
   .hero{display:block;padding-top:28px}
   .hero h1{padding-right:var(--edge);font-size:clamp(46px,14vw,64px)}

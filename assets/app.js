@@ -75,6 +75,7 @@
 
   /* ---------- recording: stays in this browser tab until the person presses Send ---------- */
   const stage = $('stage'), live = $('live'), say = $('say'), orb = $('orb');
+  let vow = null, skipped = false; // the clip of them saying yes, kept here until they press the final yes
   let stream, recorder, take, began, tick, audioCtx, raf, session = 0, saved = true, armed = false;
 
   function state(s, text) { stage.dataset.s = s; say.textContent = text || ''; armed = false; }
@@ -101,9 +102,11 @@
     stage.dataset.k = kind;
     stage.style.setProperty('--p', 0);
     $('stageQ').textContent = questions[q];
+    step(vow || skipped ? 'answer' : 'consent');
     state('asking');
-    $('start').disabled = true;
-    if (!stage.open) { stage.showModal(); $('stageQ').focus(); }
+    $('start').disabled = $('sayIt').disabled = $('skipIt').disabled = true;
+    if (!stage.open) stage.showModal();
+    (stage.dataset.step === 'consent' ? $('consentHead') : $('stageQ')).focus();
     if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) return state('unsupported', W.unsupported);
     let got;
     try {
@@ -119,10 +122,17 @@
     if (mine !== session) return got.getTracks().forEach(t => t.stop());
     stream = got;
     if (kind === 'video') { live.srcObject = stream; live.play().catch(() => {}); } else listen();
-    $('start').disabled = false;
-    state('ready', kind === 'video' ? W.ready : W.ready_voice);
-    $('start').focus();
+    $('start').disabled = $('sayIt').disabled = $('skipIt').disabled = false;
+    ready();
   }
+  function step(name) { stage.dataset.step = name; }
+  function ready(first) {
+    const usual = stage.dataset.k === 'video' ? W.ready : W.ready_voice, consent = stage.dataset.step === 'consent';
+    state('ready', consent ? '' : first || usual);
+    $(consent ? 'sayIt' : 'start').focus();
+    if (first) setTimeout(() => { if (stage.dataset.s === 'ready' && say.textContent === first) say.textContent = usual; }, 2600);
+  }
+
 
   function listen() {
     try {
@@ -146,22 +156,43 @@
     audio: ['audio/mp4;codecs=mp4a.40.2', 'audio/mp4', 'audio/webm;codecs=opus', 'audio/webm']
   };
 
-  $('start').onclick = () => {
-    const kind = stage.dataset.k, chunks = [];
-    const mimeType = TYPES[kind].find(t => MediaRecorder.isTypeSupported(t));
+  function capture(done) {
+    const kind = stage.dataset.k, chunks = [], mimeType = TYPES[kind].find(t => MediaRecorder.isTypeSupported(t));
+    const r = new MediaRecorder(stream, { ...(mimeType && { mimeType }), ...(kind === 'video' && { videoBitsPerSecond: 2500000 }), audioBitsPerSecond: 128000 });
+    r.ondataavailable = e => e.data.size && chunks.push(e.data);
+    r.onstop = () => { const type = (r.mimeType || mimeType || kind + '/mp4').split(';')[0]; done(new Blob(chunks, { type }), type, kind); };
+    r.start(1000);
+    return r;
+  }
+
+  /* ---------- the yes, said out loud before the question ---------- */
+  $('sayIt').onclick = () => {
+    const mine = session, from = performance.now();
+    let limit;
     try {
-      recorder = new MediaRecorder(stream, { ...(mimeType && { mimeType }), ...(kind === 'video' && { videoBitsPerSecond: 2500000 }), audioBitsPerSecond: 128000 });
-      recorder.ondataavailable = e => e.data.size && chunks.push(e.data);
-      recorder.onstop = () => {
+      recorder = capture((blob, type) => {
+        clearTimeout(limit);
+        if (mine !== session) return; // they closed it
+        if (performance.now() - from < 1200) return ready(); // a slip of the thumb
+        vow = { blob, type };
+        step('answer'); $('stageQ').focus(); ready(words.share.consent.saved);
+      });
+    } catch { dropStream(); return state('unsupported', W.unsupported); }
+    limit = setTimeout(stop, 20000);
+    state('recording'); $('saidIt').focus();
+  };
+  $('saidIt').onclick = () => stop();
+  $('skipIt').onclick = () => { skipped = true; step('answer'); ready(); };
+
+  $('start').onclick = () => {
+    try {
+      recorder = capture((blob, type, kind) => {
         clearInterval(tick);
-        const type = (recorder.mimeType || mimeType || kind + '/mp4').split(';')[0];
         dropStream();
-        const blob = new Blob(chunks, { type });
         take = { kind, blob, type, url: URL.createObjectURL(blob), question: $('stageQ').textContent };
         saved = false;
         review();
-      };
-      recorder.start(1000);
+      });
     } catch { dropStream(); return state('unsupported', W.unsupported); }
     dropTake();
     stream.getTracks().forEach(t => t.onended = stop);
@@ -185,7 +216,7 @@
     stage.dataset.k = take.kind;
     const player = $(take.kind === 'video' ? 'playVideo' : 'playAudio');
     if (player.src !== take.url) player.src = take.url;
-    state('review', W.review);
+    state('review', vow ? W.review_yes : W.review_private);
     $('send').focus();
   }
 
@@ -223,39 +254,43 @@
       await nap(Math.min(8000, 500 * 2 ** n));
     }
   }
-  const pieces = job => Math.ceil(job.blob.size / UNIT);
+  const fresh = f => ({ ...f, id: null, got: new Set(), part: new Map(), sent: false });
+  // Sends one file: the recording itself, or the short clip of them saying yes.
+  async function deliver(job, f, about, begun) {
+    if (!f.id) {
+      const got = await keepTrying(job, 'POST', '', JSON.stringify({ ...about, type: f.type, size: f.blob.size }), 'application/json');
+      if (!got.ok) throw new Error(got.status === 507 || got.status === 429 ? 'full' : got.status);
+      f.id = got.json().id; f.got = new Set();
+      begun?.();
+    }
+    while (!f.sent) {
+      const todo = Array.from({ length: Math.ceil(f.blob.size / UNIT) }, (_, i) => i).filter(i => !f.got.has(i));
+      const lane = async () => {
+        for (let i; (i = todo.shift()) !== undefined;) {
+          const got = await keepTrying(job, 'POST', `/${f.id}?at=${i * UNIT}`, f.blob.slice(i * UNIT, (i + 1) * UNIT), 'application/octet-stream', n => { f.part.set(i, n); draw(); });
+          if (!got.ok) { if (got.status === 404) f.id = null; throw new Error(got.status); }
+          f.got.add(i); f.part.delete(i);
+          if (got.json().done) f.sent = true;
+          draw();
+        }
+      };
+      await Promise.all(Array.from({ length: LANES }, lane));
+      if (f.sent) break;
+      const got = await keepTrying(job, 'GET', '/' + f.id);
+      if (!got.ok) { f.id = null; throw new Error(got.status); }
+      const { done, missing } = got.json();
+      f.sent = done; f.got = new Set([...f.got].filter(i => !missing.includes(i)));
+    }
+  }
   async function run(job) {
     if (job.stopped) return;
     job.failed = ''; draw();
     navigator.wakeLock?.request('screen').then(l => { awake?.release(); awake = l; }, () => {});
     try {
-      if (!job.id) {
-        const got = await keepTrying(job, 'POST', '', JSON.stringify({ question: job.question, type: job.type, size: job.blob.size }), 'application/json');
-        if (!got.ok) throw new Error(got.status === 507 || got.status === 429 ? 'full' : got.status);
-        job.id = got.json().id; job.got = new Set(); back.hidden = false;
-        saveYes(job);
-      }
-      while (!job.sent) {
-        const todo = Array.from({ length: pieces(job) }, (_, i) => i).filter(i => !job.got.has(i));
-        const lane = async () => {
-          for (let i; (i = todo.shift()) !== undefined;) {
-            const got = await keepTrying(job, 'POST', `/${job.id}?at=${i * UNIT}`, job.blob.slice(i * UNIT, (i + 1) * UNIT), 'application/octet-stream', n => { job.part.set(i, n); draw(); });
-            if (!got.ok) { if (got.status === 404) job.id = null; throw new Error(got.status); }
-            job.got.add(i); job.part.delete(i);
-            if (got.json().done) job.sent = true;
-            draw();
-          }
-        };
-        await Promise.all(Array.from({ length: LANES }, lane));
-        if (job.sent) break;
-        const got = await keepTrying(job, 'GET', '/' + job.id);
-        if (!got.ok) { job.id = null; throw new Error(got.status); }
-        const { done, missing } = got.json();
-        job.sent = done; job.got = new Set([...job.got].filter(i => !missing.includes(i)));
-      }
+      await deliver(job, job, { question: job.question }, () => { back.hidden = false; saveYes(job); });
       await saveYes(job);
     } catch (e) {
-      job.open.forEach(x => x.abort()); job.part.clear();
+      job.open.forEach(x => x.abort()); job.part.clear(); job.yes?.clip.part.clear();
       if (!job.stopped) job.failed = e.message === 'full' ? W.send_full : T.failed;
     }
     job.waiting = false;
@@ -269,7 +304,10 @@
     const yes = job.yes;
     return yes.saving = (async () => {
       let ok = false;
-      try { ok = (await keepTrying(job, 'POST', `/${job.id}/permission`, JSON.stringify({ name: yes.name, contact: yes.contact, version: S.version }), 'application/json')).ok; } catch { /* below */ }
+      try {
+        await deliver(job, yes.clip, { question: job.question, statementFor: job.id });
+        ok = (await keepTrying(job, 'POST', `/${job.id}/permission`, JSON.stringify({ name: yes.name, contact: yes.contact, statement: yes.clip.id, version: S.version }), 'application/json')).ok;
+      } catch { /* below */ }
       yes.saving = null; yes.saved = ok;
       if (!ok && !job.stopped) { job.failed = S.failed; draw(); }
     })();
@@ -285,8 +323,9 @@
       trayTimer = setTimeout(() => { tray.dataset.s = ''; tray.hidden = true; }, 3200);
       return;
     }
-    const all = going.reduce((n, j) => n + j.blob.size, 0);
-    const here = going.reduce((n, j) => n + (j.sent ? j.blob.size : Math.min(j.blob.size, [...j.got].reduce((m, i) => m + Math.min(UNIT, j.blob.size - i * UNIT), 0) + [...j.part.values()].reduce((a, b) => a + b, 0))), 0);
+    const files = going.flatMap(j => j.yes ? [j, j.yes.clip] : [j]), sum = list => list.reduce((a, b) => a + b, 0);
+    const all = sum(files.map(f => f.blob.size));
+    const here = sum(files.map(f => f.sent ? f.blob.size : Math.min(f.blob.size, sum([...f.got].map(i => Math.min(UNIT, f.blob.size - i * UNIT))) + sum([...f.part.values()]))));
     const n = Math.min(99, Math.floor(here / all * 100)), busy = !bad && !going.some(j => j.waiting);
     tray.hidden = false;
     tray.dataset.s = bad ? 'failed' : busy ? 'sending' : 'waiting';
@@ -323,12 +362,13 @@
   $('send').onclick = () => {
     const from = (take.kind === 'video' ? $('playVideo') : $('playAudio')).getBoundingClientRect();
     $('playVideo').pause(); $('playAudio').pause();
-    const job = take.job = { ...take, url: null, id: null, got: new Set(), part: new Map(), open: new Set(), sent: false, stopped: false, failed: '', yes: null };
+    const job = take.job = { ...fresh(take), url: null, open: new Set(), stopped: false, failed: '', yes: null };
     jobs.push(job); line = line.then(() => run(job));
     saved = true;
     $('nameForm').reset(); $('pSay').textContent = ''; // the phone may have been handed to someone else
     $('keepCopy').textContent = W.save;
-    showMini(true); card('ask');
+    showMini(true);
+    vow ? card('name') : thanks(S.kept_heading, S.kept_line);
     // The recording they just watched becomes the small one.
     const to = mini.getBoundingClientRect();
     if (!calm && to.width) mini.animate([
@@ -336,8 +376,6 @@
       { transform: 'none' }], { duration: 720, easing: 'cubic-bezier(.3,1.25,.4,1)' });
   };
   function thanks(head, text) { $('thanksHead').textContent = head; $('thanksLine').textContent = text; card('thanks'); }
-  $('yes').onclick = () => card('name');
-  $('backToAsk').onclick = () => card('ask');
   $('no').onclick = () => thanks(S.kept_heading, S.kept_line);
   $('nameForm').onsubmit = e => {
     e.preventDefault();
@@ -347,7 +385,7 @@
     if (!name.value.trim()) return wrong(name, S.missing_name);
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v) && !(/^[+(\d][\d\s().-]+$/.test(v) && /^\d{10,15}$/.test(v.replace(/\D/g, '')))) return wrong(contact, S.missing_contact);
     document.activeElement.blur(); // puts the phone's keyboard away
-    take.job.yes = { name: name.value.trim(), contact: v };
+    take.job.yes = { name: name.value.trim(), contact: v, clip: fresh(vow) };
     if (take.job.id) saveYes(take.job).then(draw);
     draw();
     thanks(S.thanks_heading.replace('{name}', name.value.trim().split(/\s+/)[0]), S.thanks_line);
@@ -417,12 +455,13 @@
   let leaving;
   function leave() {
     session++; dropStream(); dropTake();
+    vow = null; skipped = false;
     stage.classList.add('out');
     leaving = setTimeout(() => { showMini(false); stage.close(); stage.classList.remove('out'); stage.dataset.s = ''; document.body.append(tray); }, calm ? 0 : 260);
   }
   function close() {
     const s = stage.dataset.s;
-    if (s === 'recording') return stop();
+    if (s === 'recording') return stage.dataset.step === 'consent' ? leave() : stop();
     if (take?.job) return leave(); // sent already, and private unless they said yes
     if (s === 'review') {
       if (saved) return leave();
@@ -438,6 +477,7 @@
   stage.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); close(); } });
   addEventListener('beforeunload', e => { if (!saved || recorder?.state === 'recording' || jobs.some(unfinished)) e.preventDefault(); });
 
-  $('record').onclick = () => open('video');
-  $('voice').onclick = () => open('audio');
+  $('record').onclick = () => begin('video');
+  $('voice').onclick = () => begin('audio');
+  function begin(kind) { vow = null; skipped = false; open(kind); }
 })();

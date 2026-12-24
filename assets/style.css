@@ -93,12 +93,11 @@ footer{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 40px;pa
 
 /* sharing: asked while the recording is on its way */
 #share{display:none;width:min(100%,500px);margin:auto;flex-direction:column;align-items:center;text-align:center;isolation:isolate}
-#stage:is([data-s=ask],[data-s=name],[data-s=thanks]){overflow:hidden auto}
-#stage:is([data-s=ask],[data-s=name],[data-s=thanks]) #share{display:flex}
-#stage:is([data-s=ask],[data-s=name],[data-s=thanks])>:is(.dawn,#stageQ,.view,#say,.controls){display:none}
+#stage:is([data-s=name],[data-s=thanks]){overflow:hidden auto}
+#stage:is([data-s=name],[data-s=thanks]) #share{display:flex}
+#stage:is([data-s=name],[data-s=thanks])>:is(.dawn,#stageQ,#consent,.view,#say,.controls){display:none}
 .mini{position:relative;width:fit-content;border-radius:22px;rotate:-2deg;transition:rotate .55s var(--ease);box-shadow:0 18px 44px -18px #221d2e59}
-#stage[data-s=ask]{--mini:min(32dvh,270px)}
-#stage[data-s=name]{--mini:min(13dvh,104px)}
+#stage[data-s=name]{--mini:min(16dvh,130px)}
 #stage[data-s=thanks]{--mini:min(23dvh,190px)}
 #stage[data-s=name] .mini{rotate:0deg}
 #stage[data-s=thanks] .mini{rotate:2deg}
@@ -113,7 +112,7 @@ footer{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 40px;pa
 #stage[data-s=thanks] .check{opacity:1;scale:1;transition:opacity .2s .25s,scale .5s .25s var(--spring)}
 #stage[data-s=thanks] .check path{stroke-dashoffset:0;transition:stroke-dashoffset .4s .55s ease-out}
 .card{display:none;width:100%;padding-top:32px}
-#stage[data-s=ask] [data-card=ask],#stage[data-s=name] [data-card=name],#stage[data-s=thanks] [data-card=thanks]{display:block}
+#stage[data-s=name] [data-card=name],#stage[data-s=thanks] [data-card=thanks]{display:block}
 .card h3{font:400 clamp(35px,3.8vw,52px)/1.06 Hedvig,Georgia,serif;letter-spacing:-.028em;margin:0;text-wrap:balance}
 .card h3:focus{outline:none}
 .card h3+p{margin:14px auto 0;max-width:25em;color:var(--soft);text-wrap:balance}
@@ -125,13 +124,29 @@ footer{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 40px;pa
 .card input{display:block;width:100%;height:46px;padding:0;border:0;border-bottom:1.5px solid #221d2e55;border-radius:0;background:none;color:var(--ink);font:400 20px Instrument,Helvetica,sans-serif;transition:border-color .2s}
 .card input:focus{outline:none;border-bottom-color:var(--ink)}
 #pSay{min-height:1.4em;margin:8px 0 0;font-size:16px;color:#b3203a;text-align:left}
-#final,#next{width:100%}
+#next{width:100%}
+#nameForm .pair{margin-top:0}
 #next{margin-top:30px}
 .fine{margin:6px 0 20px;font-size:15px;line-height:1.5;color:var(--soft);text-align:left}
-#backToAsk{margin-top:6px;font-size:16px}
 .rest{display:flex;flex-wrap:wrap;justify-content:center;gap:4px 28px;margin-top:12px;font-size:16px}
 .listeners{display:none;width:100vw;max-width:900px;height:min(24dvh,250px);object-fit:cover;object-position:62% 0;margin:26px 0 calc(-1*max(26px,env(safe-area-inset-bottom)));-webkit-mask:linear-gradient(#000 62%,transparent);mask:linear-gradient(#000 62%,transparent)}
 #stage[data-s=thanks] .listeners{display:block;animation:rise .9s .2s var(--ease) both}
+
+/* saying yes out loud, before the question */
+#consent{display:none;width:min(100%,640px);text-align:center}
+#stage[data-step=consent] #consent{display:block}
+#stage[data-step=consent] #stageQ{display:none}
+#consent h3{font:400 clamp(28px,3vw,42px)/1.08 Hedvig,Georgia,serif;letter-spacing:-.025em;margin:0;text-wrap:balance;animation:up .6s .08s var(--ease) both}
+#consent h3:focus{outline:none}
+#consent p{margin-top:8px;color:var(--soft);text-wrap:balance;animation:up .6s .14s var(--ease) both}
+#consent blockquote{position:relative;margin:18px auto 0;padding:18px 22px;border-radius:22px;background:#f6f3f9;font:400 clamp(22px,2.2vw,30px)/1.28 Hedvig,Georgia,serif;letter-spacing:-.012em;text-wrap:balance;transition:background .4s,scale .5s var(--ease);animation:up .6s .2s var(--ease) both}
+#consent blockquote::after{content:"";position:absolute;left:50%;bottom:-9px;width:18px;height:18px;rotate:45deg;translate:-50%;border-radius:0 0 5px 0;background:inherit}
+#stage[data-step=consent][data-s=recording] :is(#consent h3,#consent p){display:none}
+#stage[data-step=consent][data-s=recording] blockquote{background:#ece5f6;scale:1.02}
+#stage[data-step=consent]:is([data-s=ready],[data-s=asking]) :is(#sayIt,#skipIt),#stage[data-step=consent][data-s=recording] #saidIt{display:inline-flex}
+#stage[data-step=consent] :is(#start,#stop){display:none!important}
+#stage[data-step=consent]:is([data-s=blocked],[data-s=unsupported]) #consent{display:none}
+#stage[data-step=consent]:is([data-s=blocked],[data-s=unsupported]) #stageQ{display:block}
 
 /* what is still on its way */
 #tray{position:fixed;z-index:5;left:50%;bottom:max(20px,env(safe-area-inset-bottom));translate:-50% 0;display:flex;align-items:center;gap:12px;width:max-content;max-width:calc(100vw - 32px);padding:9px 20px 9px 10px;border-radius:32px;background:#fff;color:var(--ink);box-shadow:0 10px 34px -8px #221d2e4d,0 0 0 1px #221d2e14;font-size:16px;line-height:1.3;animation:up .5s var(--ease) both}
@@ -183,7 +198,7 @@ footer{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 40px;pa
 @media (min-width:2100px){.together{max-width:2000px;-webkit-mask:linear-gradient(90deg,transparent,#000 4%,#000 96%,transparent);mask:linear-gradient(90deg,transparent,#000 4%,#000 96%,transparent)}}
 @media (max-width:760px){
   .controls{gap:8px 26px}.controls .btn{padding-inline:24px}
-  #send,#done{flex:0 0 100%;justify-content:center}
+  #send,#sayIt,#saidIt{flex:0 0 100%;justify-content:center}
   .top{padding-block:12px}
   .hero{display:block;padding-top:28px}
   .hero h1{padding-right:var(--edge);font-size:clamp(46px,14vw,64px)}
@@ -203,6 +218,7 @@ footer{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 40px;pa
   #stage{padding-inline:16px}
   .card{padding-top:26px}
   .pair{grid-template-columns:1fr;gap:10px;margin-top:26px}
+  #consent blockquote{margin-top:14px;padding:14px 18px}
   .card h3+p{font-size:17px}
   .card label{margin-top:14px;font-size:15px}
   .fine{font-size:14px;margin-bottom:16px}

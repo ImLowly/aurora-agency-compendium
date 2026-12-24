@@ -17,7 +17,7 @@
 <link rel="canonical" href="https://aurora.us.com/">
 <link rel="icon" href="assets/logo.svg" type="image/svg+xml">
 <link rel="preload" href="assets/hedvig.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="assets/style.css?v=65e2556d">
+<link rel="stylesheet" href="assets/style.css?v=d7dae4cf">
 </head>
 <body>
 <header class="top">
@@ -65,7 +65,7 @@
 
   <section class="promise">
     <h2>The recording is yours.</h2>
-    <p>Nothing goes to Aurora until you tap Send. Only the person who runs Aurora can watch or listen. You can delete Aurora’s copy anytime from this browser on this phone. You can save your own copy either way.</p>
+    <p>Nothing goes to Aurora until you tap Send. Only the person who runs Aurora can watch or listen unless you give Aurora permission to post it. You can delete Aurora’s copy anytime from this browser on this phone. You can save your own copy either way.</p>
   </section>
 
   <section class="pass">
@@ -90,6 +90,19 @@
     <video id="playVideo" controls playsinline></video>
     <audio id="playAudio" controls></audio>
   </div>
+  <form id="permission" novalidate>
+    <h3 tabindex="-1">May Aurora post this recording?</h3>
+    <p>Aurora may trim this recording and post it publicly on its website and social media. My permission covers only this recording. I won’t be paid. Aurora won’t post my name or contact details and will only contact me about this recording.</p>
+    <label>Your name<input id="pName" autocomplete="name" maxlength="120" required></label>
+    <label>Email or phone number<input id="pContact" autocomplete="email" inputmode="email" autocapitalize="none" spellcheck="false" maxlength="200" required></label>
+    <label class="tick"><input id="pConfirm" type="checkbox" required><span>I’m 18 or older. This is my own recording, and anyone else in it is OK with Aurora posting it.</span></label>
+    <p class="small">To take back permission, tap “Delete from Aurora” in this browser on this phone. Aurora keeps a record of your name, contact details, what you agreed to and the dates.</p>
+    <p id="pSay" role="alert"></p>
+    <div class="answers">
+      <button class="btn" id="pYes" type="submit">Yes, Aurora may post it</button>
+      <button class="btn plain" id="pNo" type="button">No, keep it private</button>
+    </div>
+  </form>
   <p id="say" role="status" aria-live="polite"></p>
   <div class="controls">
     <button class="btn rec" id="start" type="button"><i aria-hidden="true"></i>Start</button>
@@ -103,7 +116,7 @@
   </div>
 </dialog>
 
-<script type="application/json" id="words">{"questions": ["What made you laugh when you were supposed to be quiet?", "What’s the first thing you bought with money you earned?", "What song takes you straight back to a particular car ride?", "When did someone save you a seat?", "What did you break that you actually managed to fix?", "What did you call something as a kid before you knew its name?", "When did you show up dressed for a completely different occasion?", "What do you still cook exactly the way someone showed you?", "What’s the last thing you made that you couldn’t wait to show someone?", "What’s the last thing you gladly got out of bed early for?", "When did you take a wrong turn and find somewhere you liked?", "Who taught you a game you still know how to play?", "When did somebody first trust you with the keys?", "What did you and an old friend get away with?", "Whose story do you love hearing even though you know the ending?"], "stage": {"ready": "Your camera is on. Recording starts when you press Start.", "ready_voice": "Only your microphone is on. Recording starts when you press Start.", "start": "Start", "stop": "Stop recording", "minute": "That’s a minute. You have another if you need it.", "review": "Only the person who runs Aurora can play what you send. If you’re under 18, get a parent’s OK first.", "save": "Save recording", "again": "Try again", "discard": "Discard", "unsaved": "If you leave without sending or saving, you’ll lose this recording.", "discard_confirm": "Press Discard once more to delete this recording.", "blocked": "Your browser needs permission to record. Allow camera or microphone access in the site settings and try again, or tell someone nearby.", "unsupported": "This browser can’t record. You can use your phone’s camera to tell it instead.", "close": "Close", "saved": "Recording saved", "send": "Send", "sending": "Sending", "sent": "Sent privately to Aurora.", "send_failed": "Couldn’t send it. Your recording is still here to save or send again.", "send_full": "Aurora can’t take more recordings right now. Save a copy for yourself.", "delete_sent": "Delete from Aurora", "sent_deleted": "Aurora’s copy is gone.", "done": "Done"}, "copied": "Question link copied", "send": "Send this question", "share_text": "I’d love to hear your answer to this.", "back": {"take_back": "Delete from Aurora", "take_back_confirm": "Tap again to delete", "taken_back": "Aurora’s copy is gone.", "take_back_failed": "Couldn’t delete it just now. Try again."}}</script>
-<script src="assets/app.js?v=65e2556d"></script>
+<script type="application/json" id="words">{"questions": ["What made you laugh when you were supposed to be quiet?", "What’s the first thing you bought with money you earned?", "What song takes you straight back to a particular car ride?", "When did someone save you a seat?", "What did you break that you actually managed to fix?", "What did you call something as a kid before you knew its name?", "When did you show up dressed for a completely different occasion?", "What do you still cook exactly the way someone showed you?", "What’s the last thing you made that you couldn’t wait to show someone?", "What’s the last thing you gladly got out of bed early for?", "When did you take a wrong turn and find somewhere you liked?", "Who taught you a game you still know how to play?", "When did somebody first trust you with the keys?", "What did you and an old friend get away with?", "Whose story do you love hearing even though you know the ending?"], "stage": {"ready": "Your camera is on. Recording starts when you press Start.", "ready_voice": "Only your microphone is on. Recording starts when you press Start.", "start": "Start", "stop": "Stop recording", "minute": "That’s a minute. You have another if you need it.", "review": "Sending keeps your recording private. You can decide about posting afterward. If you’re under 18, get a parent’s OK before sending.", "save": "Save recording", "again": "Try again", "discard": "Discard", "unsaved": "If you leave without sending or saving, you’ll lose this recording.", "discard_confirm": "Press Discard once more to delete this recording.", "blocked": "Your browser needs permission to record. Allow camera or microphone access in the site settings and try again, or tell someone nearby.", "unsupported": "This browser can’t record. You can use your phone’s camera to tell it instead.", "close": "Close", "saved": "Recording saved", "send": "Send", "sending": "Sending", "sent": "Sent privately to Aurora.", "send_failed": "Couldn’t send it. Your recording is still here to save or send again.", "send_full": "Aurora can’t take more recordings right now. Save a copy for yourself.", "delete_sent": "Delete from Aurora", "sent_deleted": "Aurora’s copy is gone.", "done": "Done"}, "copied": "Question link copied", "send": "Send this question", "share_text": "I’d love to hear your answer to this.", "permission": {"heading": "May Aurora post this recording?", "agreement": "Aurora may trim this recording and post it publicly on its website and social media. My permission covers only this recording. I won’t be paid. Aurora won’t post my name or contact details and will only contact me about this recording.", "record": "To take back permission, tap “Delete from Aurora” in this browser on this phone. Aurora keeps a record of your name, contact details, what you agreed to and the dates.", "name": "Your name", "contact": "Email or phone number", "confirm": "I’m 18 or older. This is my own recording, and anyone else in it is OK with Aurora posting it.", "yes": "Yes, Aurora may post it", "no": "No, keep it private", "missing_name": "Enter your name.", "missing_contact": "Enter a full email address or phone number.", "missing_confirm": "Check the box if all of this is true.", "failed": "Couldn’t save your permission. Your recording is still private. Try again.", "saved": "You’ve given Aurora permission to post this recording.", "kept": "Your recording stays private.", "version": "34fb06d2df63"}, "back": {"take_back": "Delete from Aurora", "take_back_confirm": "Tap again to delete", "taken_back": "Aurora’s copy is gone.", "take_back_failed": "Couldn’t delete it just now. Try again."}}</script>
+<script src="assets/app.js?v=d7dae4cf"></script>
 </body>
 </html>

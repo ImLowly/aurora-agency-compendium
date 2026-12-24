@@ -230,8 +230,46 @@
     }
     sending = null; saved = true;
     $('takeBack').hidden = false;
-    state('sent', W.sent);
-    $('done').focus();
+    state('permission');
+    $('pSay').textContent = '';
+    $('permission').reset(); // the phone may have been handed to someone else
+    asked = false;
+    stage.scrollTop = 0;
+    $('permission').querySelector('h3').focus();
+  };
+
+  /* ---------- permission to post: optional, one recording at a time ---------- */
+  const P = words.permission;
+  let asked = false;
+  function finish(text) { $('permission').reset(); state('sent', text); stage.scrollTop = 0; $('done').focus(); }
+  async function keepPrivate() {
+    // An earlier yes may have been saved even though its answer never came back. Make sure it is not.
+    if (asked) {
+      $('pYes').disabled = $('pNo').disabled = true;
+      let ok = false;
+      try { ok = (await call('/' + take.id + '/permission', { method: 'DELETE' })).ok; } catch { /* said below */ }
+      $('pYes').disabled = $('pNo').disabled = false;
+      if (!ok) return $('pSay').textContent = words.back.take_back_failed;
+    }
+    finish(P.kept);
+  }
+  $('pNo').onclick = keepPrivate;
+  $('permission').onsubmit = async e => {
+    e.preventDefault();
+    const t = take, name = $('pName'), contact = $('pContact'), tick = $('pConfirm'), v = contact.value.trim();
+    const wrong = (field, text) => { $('pSay').textContent = text; field.focus(); };
+    $('pSay').textContent = '';
+    if (!name.value.trim()) return wrong(name, P.missing_name);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v) && !(/^[+(\d][\d\s().-]+$/.test(v) && /^\d{10,15}$/.test(v.replace(/\D/g, '')))) return wrong(contact, P.missing_contact);
+    if (!tick.checked) return wrong(tick, P.missing_confirm);
+    $('pYes').disabled = $('pNo').disabled = true;
+    asked = true;
+    let ok = false;
+    try { ok = (await call('/' + t.id + '/permission', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: name.value, contact: v, confirm: true, version: P.version }) })).ok; } catch { /* said below */ }
+    $('pYes').disabled = $('pNo').disabled = false;
+    if (take !== t) return;
+    if (!ok) return $('pSay').textContent = P.failed;
+    finish(P.saved);
   };
   $('done').onclick = () => { dropTake(); leave(); };
   $('unsend').onclick = async () => {
@@ -299,6 +337,7 @@
     const s = stage.dataset.s;
     if (s === 'recording') return stop();
     if (s === 'sending') { sending.stopped = true; sending.cut?.abort(); return; }
+    if (s === 'permission') return $('pYes').disabled || keepPrivate();
     if (s === 'sent') { dropTake(); return leave(); }
     if (s === 'review') {
       if (saved) { dropTake(); return leave(); }
